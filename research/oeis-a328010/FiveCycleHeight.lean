@@ -82,7 +82,8 @@ def oddVisits (z : ℤ) : ℕ → ℕ
   | 0 => 0
   | T+1 => oddVisits z T + if (step^[T] z)%2=0 then 0 else 1
 
-private theorem visit_comparison (z : ℤ) (T : ℕ) :
+/-- Comparison of the input and output magnitudes through any number of steps. -/
+theorem visit_comparison (z : ℤ) (T : ℕ) :
     8^(oddVisits z T)*|z| ≤ (2:ℤ)^T*|step^[T] z| ∧
       (2:ℤ)^T*|step^[T] z| ≤ 12^(oddVisits z T)*|z| := by
   induction T with
