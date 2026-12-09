@@ -3,16 +3,20 @@ import Mathlib.Topology.MetricSpace.Closeds
 import Mathlib.Topology.Semicontinuity.Basic
 import Mathlib.Analysis.Convex.Measure
 import Mathlib.Analysis.Convex.Combination
+import Mathlib.MeasureTheory.Integral.CircleIntegral
+import Mathlib.Analysis.Normed.Module.Convex
 import Mathlib.MeasureTheory.Group.Action
 
-/-! Translate each cover to contain a fixed ball obtained from an L-shaped worm. An area
+/-! Translate each cover to contain a fixed ball obtained from a circle of circumference one. An area
 cap then bounds its radius. Blaschke selection and lower semicontinuity of area give a
 minimizer among those normalized compact convex covers. -/
 
 open EuclideanGeometry MeasureTheory TopologicalSpace Set Filter
 open scoped Topology Pointwise ENNReal BigOperators EuclideanGeometry
 
--- Original formalization by @Genbox, PR #2118.
+-- Credit: @rautej1 (unit-circumference normalization).
+-- The compactness and attainment proof retains the work of @Genbox (PR #2118)
+-- and @bouchetcyril-commits, commit 0ad19761abfd03b8043ffdf3acdc7b966e329a6d.
 
 namespace WormCompact
 
@@ -156,94 +160,42 @@ end WormCompact
 
 namespace WormInball
 
-private abbrev Time := Set.Icc (0 : ℝ) 1
+open Metric Real
 
-private def point (x y : ℝ) : ℝ² := WithLp.toLp 2 ![x,y]
 
-private lemma point_zero (x y : ℝ) : point x y 0 = x := rfl
+/-- A radius for which one complete turn has unit length. -/
+private noncomputable abbrev radius := (2 * Real.pi)⁻¹
 
-private lemma point_one (x y : ℝ) : point x y 1 = y := rfl
-
-private noncomputable def worm (t : Time) : ℝ² :=
-  point (min t.val (1/2)) (max (t.val - 1/2) 0)
-
-private lemma sum_coords (t : ℝ) : min t (1/2) + max (t - 1/2) 0 = t := by
-  by_cases ht : t ≤ 1/2
-  · rw [min_eq_left ht, max_eq_right (sub_nonpos.2 ht), add_zero]
-  · rw [min_eq_right (le_of_not_ge ht), max_eq_left (sub_nonneg.2 (le_of_not_ge ht))]
-    ring
-
-private lemma worm_lipschitz : LipschitzWith 1 worm := by
-  apply LipschitzWith.of_dist_le_mul
-  intro s t
-  simp only [NNReal.coe_one, one_mul]
-  wlog hst : s.val ≤ t.val generalizing s t
-  · rw [dist_comm (worm s),dist_comm s t]
-    exact this t s (le_of_not_ge hst)
-  have hm : min s.val (1/2) ≤ min t.val (1/2) := min_le_min_right _ hst
-  have hM : max (s.val - 1/2) 0 ≤ max (t.val - 1/2) 0 :=
-    max_le_max_right _ (sub_le_sub_right hst _)
-  apply (sq_le_sq₀ dist_nonneg dist_nonneg).1
-  rw [EuclideanSpace.dist_sq_eq, Fin.sum_univ_two, Subtype.dist_eq]
-  simp only [worm, point_zero, point_one, Real.dist_eq, sq_abs]
-  have hsum : min t.val (1/2) - min s.val (1/2) +
-       (max (t.val - 1/2) 0 - max (s.val - 1/2) 0) = t.val - s.val := by
-    linarith only [sum_coords s.val,sum_coords t.val]
-  calc
-    _ ≤ (min t.val (1/2) - min s.val (1/2) +
-        (max (t.val - 1/2) 0 - max (s.val - 1/2) 0)) ^ 2 := by
-      nlinarith only [mul_nonneg (sub_nonneg.2 hm) (sub_nonneg.2 hM)]
-    _ = _ := by rw [hsum, ← neg_sub, neg_sq]
-
-private noncomputable def vertices : Fin 3 → ℝ² := ![point 0 0,point (1/2) 0,point (1/2) (1/2)]
-
-private lemma vertices_in_worm (i : Fin 3) : vertices i ∈ Set.range worm := by
-  fin_cases i
-  · refine ⟨⟨0,by constructor <;> norm_num⟩,?_⟩
-    change point (min 0 (1/2)) (max (0-1/2) 0) = point 0 0
-    norm_num [min_def,max_def]
-  · refine ⟨⟨1/2,by constructor <;> norm_num⟩,?_⟩
-    change point (min (1/2) (1/2)) (max ((1/2)-(1/2)) 0) = point (1/2) 0
-    norm_num
-  · refine ⟨⟨1,by constructor <;> norm_num⟩,?_⟩
-    change point (min 1 (1/2)) (max (1-1/2) 0) = point (1/2) (1/2)
-    norm_num [min_def,max_def]
-
-private noncomputable def center : ℝ² := point (3/8) (1/8)
-
-private lemma ball_in_convexHull : Metric.closedBall center (1/16) ⊆ convexHull ℝ (Set.range worm) := by
-  intro z hz
-  have hd : dist z center ≤ 1/16 := Metric.mem_closedBall.1 hz
-  have hxAbs : |z 0 - 3/8| ≤ 1/16 := by
-    simpa [Real.dist_eq, center, point] using (PiLp.dist_apply_le z center 0).trans hd
-  have hyAbs : |z 1 - 1/8| ≤ 1/16 := by
-    simpa [Real.dist_eq, center, point] using (PiLp.dist_apply_le z center 1).trans hd
-  rw [abs_le] at hxAbs hyAbs
-  have hx : z 0 ≤ 1/2 := by linarith only [hxAbs.2]
-  have hy : 0 ≤ z 1 := by linarith only [hyAbs.1]
-  have hxy : z 1 ≤ z 0 := by linarith only [hyAbs.2,hxAbs.1]
-  let w : Fin 3 → ℝ := ![1-2*z 0,2*(z 0-z 1),2*z 1]
-  have hw (i : Fin 3) : 0 ≤ w i := by
-    fin_cases i
-    · change 0 ≤ 1-2*z 0
-      linarith
-    · exact mul_nonneg (by norm_num) (sub_nonneg.2 hxy)
-    · exact mul_nonneg (by norm_num) hy
-  have hwSum : ∑ i : Fin 3, w i = 1 := by
-    rw [Fin.sum_univ_three]
-    change 1-2*z 0 + 2*(z 0-z 1) + 2*z 1 = 1
-    ring
-  have hsum : (∑ i : Fin 3, w i • vertices i) = z := by
-    rw [Fin.sum_univ_three]
-    ext i
-    fin_cases i
-    · change (1-2*z 0)*0 + (2*(z 0-z 1))*(1/2) + (2*z 1)*(1/2) = z 0
-      ring
-    · change (1-2*z 0)*0 + (2*(z 0-z 1))*0 + (2*z 1)*(1/2) = z 1
-      ring
-  rw [← hsum]
-  exact (convex_convexHull ℝ (Set.range worm)).sum_mem (fun i _ => hw i) hwSum
-    (fun i _ => subset_convexHull ℝ _ (vertices_in_worm i))
+/-- A circle of circumference one is itself a worm. -/
+theorem sphere_mem_worms : sphere (0 : ℝ²) radius ∈ MoserWorm.Worms := by
+  let e := Complex.orthonormalBasisOneI.repr
+  let f (t : Icc (0 : ℝ) 1) := e (circleMap 0 radius (2 * π * (t : ℝ)))
+  refine ⟨f, LipschitzWith.of_dist_le_mul fun x y => ?_, ?_⟩
+  · have h := (lipschitzWith_circleMap 0 radius).dist_le_mul (2 * π * (x : ℝ)) (2 * π * (y : ℝ))
+    simp only [f, e.isometry.dist_eq, NNReal.coe_one, one_mul]
+    rw [Real.dist_eq, ← mul_sub, abs_mul, abs_of_pos two_pi_pos] at h
+    change _ ≤ |(x : ℝ) - (y : ℝ)|
+    rwa [Real.coe_nnabs, abs_of_pos (inv_pos.mpr two_pi_pos), ← mul_assoc,
+      inv_mul_cancel₀ two_pi_pos.ne', one_mul] at h
+  · ext z
+    constructor
+    · rintro ⟨t, rfl⟩
+      change dist (e _) 0 = radius
+      rw [← map_zero e, e.isometry.dist_eq, dist_zero_right, norm_circleMap_zero,
+        abs_of_pos (inv_pos.mpr two_pi_pos)]
+    · intro hz
+      have hz' : e.symm z ∈ sphere (0 : ℂ) |radius| := by
+        rw [abs_of_pos (inv_pos.mpr two_pi_pos)]
+        change dist (e.symm z) 0 = radius
+        calc
+          _ = dist z 0 := by simpa only [map_zero] using e.symm.isometry.dist_eq z 0
+          _ = _ := hz
+      rw [← image_circleMap_Ioc] at hz'
+      obtain ⟨a, ha, he⟩ := hz'
+      refine ⟨⟨a / (2 * π), div_nonneg ha.1.le two_pi_pos.le,
+        (div_le_one two_pi_pos).mpr ha.2⟩, ?_⟩
+      dsimp [f]
+      rw [show 2 * π * (a / (2 * π)) = a by field_simp, he, e.apply_symm_apply]
 
 private lemma translated_worm_cover {X : Set ℝ²} (hX : X ∈ MoserWorm.WormCovers) (p : ℝ²) :
     ((p + ·) ⁻¹' X) ∈ MoserWorm.WormCovers := by
@@ -264,19 +216,20 @@ theorem normalize :
     ∃ r : ℝ, 0 < r ∧ ∀ X : Set ℝ², X ∈ MoserWorm.WormCovers → Convex ℝ X →
       ∃ Y : Set ℝ², Y ∈ MoserWorm.WormCovers ∧ Convex ℝ Y ∧
         Metric.closedBall 0 r ⊆ Y ∧ volume Y = volume X := by
-  refine ⟨1/16,by norm_num,?_⟩
+  refine ⟨radius, inv_pos.mpr two_pi_pos, ?_⟩
   intro X hX hConv
-  obtain ⟨e,v,_,hW⟩ := hX.2 (Set.range worm) ⟨worm,worm_lipschitz,rfl⟩
+  obtain ⟨e,v,_,hW⟩ := hX.2 (sphere 0 radius) sphere_mem_worms
   have hConvImage : Convex ℝ ((fun x => e x + v) '' X) := by
     simpa [Set.image_image, add_comm] using
       (hConv.linear_image e.toLinearEquiv.toLinearMap).translate v
-  have hC : Metric.closedBall center (1/16) ⊆ (fun x => e x + v) '' X :=
-    ball_in_convexHull.trans (convexHull_min hW hConvImage)
-  let p := e.symm (center-v)
-  have hp : e p + v = center := by simp [p]
-  have hBall : Metric.closedBall p (1/16) ⊆ X := by
+  have hC : closedBall (0 : ℝ²) radius ⊆ (fun x => e x + v) '' X := by
+    rw [← convexHull_sphere_eq_closedBall _ (inv_pos.mpr two_pi_pos).le]
+    exact convexHull_min hW hConvImage
+  let p := e.symm (-v)
+  have hp : e p + v = 0 := by simp [p]
+  have hBall : closedBall p radius ⊆ X := by
     intro x hx
-    have hDist : dist (e x + v) center = dist x p := by
+    have hDist : dist (e x + v) 0 = dist x p := by
       rw [← hp, dist_eq_norm, show e x + v - (e p + v) = e x - e p by abel, ← dist_eq_norm,
         e.isometry.dist_eq]
     obtain ⟨y,hy,heq⟩ := hC (Metric.mem_closedBall.2 (hDist.trans_le (Metric.mem_closedBall.1 hx)))
