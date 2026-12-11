@@ -1,193 +1,103 @@
 import OMAReductions.R_oeis_a247602_R1
-import Mathlib
 
-/-! Sun's equation for the first eleven indices. The two larger counts use
-Legendre's partial sieve. The cardinality argument follows eitan654's
-oeis-a366274.R1, with a stopping rule for complete descending prime lists.
-Once the current cutoff prime is at least n, only 1 survives. -/
+-- Credit: @rautej1
+/-!
+Use the witnesses in @tsalderton-source's first proof (PR #39686). Replace its
+Legendre counting argument with a primorial test. A composite smaller than
+418² has a prime factor at most 417, so after 417 a single gcd recognizes
+primes. Cumulative counts at checkpoints certify the two larger witnesses.
+-/
 
-open Finset
+namespace CompactPrimeCounting
+open Nat
 
-private def sift : List ℕ → ℕ → ℕ
-  | [], n => n
-  | p :: ps, n => if n = 0 then 0 else if n ≤ p then 1 else sift ps n - sift ps (n / p)
+private def mask : ℕ := 16681652761084211919179159418724436936084403222565933843061705761318156534633165693010396587115320816578125913093533540343113453511622786292849190442459895794911314610
 
-private def smallPrimes : List ℕ :=
-  [409, 401, 397, 389, 383, 379, 373, 367, 359, 353, 349, 347, 337, 331, 317,
-   313, 311, 307, 293, 283, 281, 277, 271, 269, 263, 257, 251, 241, 239, 233,
-   229, 227, 223, 211, 199, 197, 193, 191, 181, 179, 173, 167, 163, 157, 151,
-   149, 139, 137, 131, 127, 113, 109, 107, 103, 101, 97, 89, 83, 79, 73,
-   71, 67, 61, 59, 53, 47, 43, 41, 37, 31, 29, 23, 19, 17, 13,
-   11, 7, 5, 3, 2]
+private theorem mask_dvd : mask ∣ Nat.factorial 417 := by decide +kernel
 
-set_option maxRecDepth 10000 in
+private theorem covers (p : Fin 418) : p.val.Prime → p.val ∣ mask := by
+  revert p
+  decide +kernel
+
+private def smallPrime (d b x : ℕ) : Bool :=
+  if x ≤ d then decide x.Prime else x.gcd b == 1
+
+private theorem smallPrime_eq {x : ℕ} (hx : x < 418^2) :
+    smallPrime 417 mask x = decide x.Prime := by
+  unfold smallPrime
+  split_ifs with hs
+  · rfl
+  by_cases hp : x.Prime
+  · simpa [hp] using ((hp.coprime_factorial_of_lt (by omega : 417 < x)).coprime_dvd_right mask_dvd).gcd_eq_one
+  have hq := Nat.minFac_prime (by omega : x ≠ 1)
+  have hsq := Nat.minFac_sq_le_self (by omega : 0 < x) hp
+  have hd := Nat.dvd_gcd (Nat.minFac_dvd x)
+    (covers ⟨x.minFac, by nlinarith⟩ hq)
+  have hne : x.gcd mask ≠ 1 := fun e ↦ hq.not_dvd_one (e ▸ hd)
+  simp [hp, hne]
+
+private def scan : ℕ → ℕ → ℕ → ℕ
+  | 0, _, c => c
+  | k+1, x, c =>
+    if smallPrime 417 mask (x+1) then scan k (x+1) (c+1) else scan k (x+1) c
+
+private theorem scan_correct (k x : ℕ) (hx : x+k < 418^2) :
+    scan k x x.primeCounting = (x+k).primeCounting := by
+  induction k generalizing x with
+  | zero => rfl
+  | succ k ih =>
+    have hs : (x+1).primeCounting = x.primeCounting + if (x+1).Prime then 1 else 0 :=
+      Nat.count_succ Nat.Prime (x+1)
+    have h := ih (x+1) (by omega)
+    rw [show x+1+k = x+(k+1) by omega] at h
+    rw [scan, smallPrime_eq (by omega)]
+    by_cases hp : (x+1).Prime <;> simpa [hp, hs] using h
+
+private theorem checkpoints (N : ℕ)
+    (t : ℕ → ℕ × ℕ) (h0 : t 0 = (0,0))
+    (steps : ∀ j < N, let a := t j; let z := t (j+1);
+      a.1 ≤ z.1 ∧ z.1 < 418^2 ∧ scan (z.1-a.1) a.1 a.2 = z.2) :
+    ∀ j ≤ N, (t j).1.primeCounting = (t j).2 := by
+  intro j hj
+  induction j with
+  | zero => simp [h0]
+  | succ j ih =>
+    obtain ⟨hl,hh,hc⟩ := steps j (by omega)
+    have he : (t j).1 + ((t (j+1)).1 - (t j).1) = (t (j+1)).1 := by omega
+    rw [← ih (by omega), scan_correct _ _ (by omega), he] at hc
+    exact hc
+
+
+private def table : Array (ℕ × ℕ) := #[
+  (0, 0), (4096, 564), (8192, 1028), (12288, 1469), (16384, 1900),
+  (20480, 2312), (24576, 2725), (28672, 3124), (32768, 3512), (36864, 3908),
+  (40960, 4288), (45056, 4678), (49152, 5051), (53248, 5432), (57344, 5814),
+  (61440, 6179), (65536, 6542), (69632, 6906), (73728, 7281), (77824, 7649),
+  (80410, 7872), (81920, 8009), (86016, 8363), (90112, 8727), (94208, 9087),
+  (98304, 9439), (102400, 9805), (106496, 10151), (110592, 10499), (114688, 10846),
+  (118784, 11196), (122880, 11554), (126976, 11900), (131072, 12251), (135168, 12589),
+  (139264, 12941), (143360, 13289), (147456, 13631), (151552, 13982), (155648, 14327),
+  (159744, 14662), (163840, 14999), (167936, 15334), (172032, 15670), (174570, 15880)]
+private def tab (j : ℕ) := table[j]!
+
 set_option maxHeartbeats 0 in
-private theorem piLegendre (x : ℕ) (lo : 409 ≤ x) (hi : x ≤ 174570) :
-    Nat.primeCounting x + 1 = 80 + sift smallPrimes x := by
-  have card_sieve : ∀ (ps : List ℕ), (∀ p ∈ ps, Nat.Prime p) → ps.Pairwise Nat.Coprime →
-      ps.Pairwise (· > ·) → (∀ r ∈ ps, ∀ q ≤ r, Nat.Prime q → q ∈ ps) →
-      ∀ n : ℕ, ((Icc 1 n).filter (fun m => ∀ q ∈ ps, ¬ q ∣ m)).card = sift ps n := by
-    intro ps
-    induction ps with
-    | nil =>
-      intro _ _ _ _ n
-      simp [sift]
-    | cons p ps ih =>
-      intro hprime hpw hsort hfill n
-      obtain ⟨hcop_p, hpw_ps⟩ := List.pairwise_cons.mp hpw
-      obtain ⟨hmax, hsort_ps⟩ := List.pairwise_cons.mp hsort
-      have hp : 0 < p := (hprime p (List.mem_cons_self ..)).pos
-      have hprime_ps : ∀ q ∈ ps, Nat.Prime q := fun q hq =>
-        hprime q (List.mem_cons_of_mem p hq)
-      have hfill_ps : ∀ r ∈ ps, ∀ q ≤ r, Nat.Prime q → q ∈ ps := by
-        intro r hr q hqr hq
-        have hm := hfill r (List.mem_cons_of_mem p hr) q hqr hq
-        exact (List.mem_cons.mp hm).resolve_left (ne_of_lt (lt_of_le_of_lt hqr (hmax r hr)))
-      by_cases hn : n = 0
-      · subst n
-        simp [sift]
-      by_cases hsmall : n ≤ p
-      · have E : ((Icc 1 n).filter (fun m => ∀ q ∈ p :: ps, ¬ q ∣ m)) = {1} := by
-          ext m
-          simp only [mem_filter, mem_Icc, mem_singleton]
-          constructor
-          · rintro ⟨⟨hm, hmn⟩, hd⟩
-            by_contra hne
-            have prime := Nat.minFac_prime hne
-            have dv := Nat.minFac_dvd m
-            have bound := Nat.le_of_dvd (by omega : 0 < m) dv
-            exact hd m.minFac (hfill p (List.mem_cons_self ..) m.minFac (by omega) prime) dv
-          · rintro rfl
-            exact ⟨⟨by decide, by omega⟩, fun q hq => (hprime q hq).not_dvd_one⟩
-        rw [E]
-        simp [sift, hn, hsmall]
-      · have hphi_eq : sift (p :: ps) n = sift ps n - sift ps (n / p) := by
-          change (if n = 0 then 0 else if n ≤ p then 1 else _) = _
-          rw [if_neg hn, if_neg hsmall]
-        rw [hphi_eq]
-        set S := (Icc 1 n).filter (fun m => ∀ q ∈ ps, ¬ q ∣ m)
-        have hS : S.card = sift ps n := ih hprime_ps hpw_ps hsort_ps hfill_ps n
-        have hA_eq :
-            (Icc 1 n).filter (fun m => ∀ q ∈ p :: ps, ¬ q ∣ m) =
-              S.filter (fun m => ¬ p ∣ m) := by
-          ext m
-          simp only [S, mem_filter, List.mem_cons, forall_eq_or_imp]
-          tauto
-        have hsplit : (S.filter (fun m => ¬ p ∣ m)).card + (S.filter (fun m => p ∣ m)).card = S.card := by
-          simpa [add_comm] using Finset.card_filter_add_card_filter_not (s := S) (p := fun m => p ∣ m)
-        have hB :
-            (S.filter (fun m => p ∣ m)).card =
-              ((Icc 1 (n / p)).filter (fun k => ∀ q ∈ ps, ¬ q ∣ k)).card := by
-          symm
-          refine Finset.card_bij (fun k _ => p * k) ?_ ?_ ?_
-          · intro k hk
-            simp only [mem_filter, mem_Icc, S] at hk ⊢
-            obtain ⟨⟨hk1, hkle⟩, hnd⟩ := hk
-            refine ⟨⟨⟨by nlinarith,
-              (Nat.mul_comm p k).trans_le ((Nat.le_div_iff_mul_le hp).mp hkle)⟩,
-              fun q hq hdiv => ?_⟩, dvd_mul_right p k⟩
-            have hcop : q.Coprime p := (hcop_p q hq).symm
-            exact hnd q hq (hcop.dvd_of_dvd_mul_left hdiv)
-          · intro k₁ _ k₂ _ heq
-            exact Nat.eq_of_mul_eq_mul_left hp heq
-          · intro m hm
-            simp only [mem_filter, mem_Icc, S] at hm
-            obtain ⟨⟨⟨hm1, hmn⟩, hnd⟩, ⟨k, rfl⟩⟩ := hm
-            refine ⟨k, ?_, rfl⟩
-            simp only [mem_filter, mem_Icc]
-            refine ⟨⟨?_, (Nat.le_div_iff_mul_le hp).mpr (by rw [Nat.mul_comm]; exact hmn)⟩,
-              fun q hq hdiv => hnd q hq (dvd_mul_of_dvd_right hdiv p)⟩
-            by_contra hk0
-            have : k = 0 := by omega
-            subst this
-            omega
-        have hB_phi : (S.filter (fun m => p ∣ m)).card = sift ps (n / p) := by
-          rw [hB]
-          exact ih hprime_ps hpw_ps hsort_ps hfill_ps (n / p)
-        rw [hA_eq]
-        omega
-  have primeCounting_eq_phi :
-      ∀ (ps : List ℕ) (n : ℕ),
-        (∀ p ∈ ps, p.Prime) → ps.Nodup → (∀ p ∈ ps, p ≤ n) →
-        ps.Pairwise (· > ·) → (∀ r ∈ ps, ∀ q ≤ r, Nat.Prime q → q ∈ ps) →
-        (∀ q : ℕ, q.Prime → q * q ≤ n → q ∈ ps) → 1 ≤ n →
-        Nat.primeCounting n + 1 = ps.length + sift ps n := by
-    intro ps n hprime hnodup hle hsort hfill hsq hn1
-    have hpos : ∀ p ∈ ps, 0 < p := fun p hp => (hprime p hp).pos
-    have hpw : ps.Pairwise Nat.Coprime := by
-      refine hnodup.imp_of_mem ?_
-      intro a b ha hb hne
-      exact (Nat.coprime_primes (hprime a ha) (hprime b hb)).mpr hne
-    have hcard := card_sieve ps hprime hpw hsort hfill n
-    set S := (Icc 1 n).filter (fun m => ∀ q ∈ ps, ¬ q ∣ m)
-    have hSeq : S = insert 1 (Nat.primesLE n \ ps.toFinset) := by
-      ext m
-      simp only [S, mem_filter, mem_Icc, mem_insert, mem_sdiff, Nat.mem_primesLE, List.mem_toFinset]
-      constructor
-      · rintro ⟨⟨hm1, hmn⟩, hnd⟩
-        by_cases h1 : m = 1
-        · exact Or.inl h1
-        · right
-          have hmpr : m.Prime := by
-            by_contra hnot
-            have hqpr : m.minFac.Prime := Nat.minFac_prime h1
-            have hqsq : m.minFac * m.minFac ≤ m := by
-              simpa [sq] using Nat.minFac_sq_le_self (by omega) hnot
-            have hqmem : m.minFac ∈ ps := hsq m.minFac hqpr (hqsq.trans hmn)
-            exact hnd m.minFac hqmem (Nat.minFac_dvd m)
-          refine ⟨⟨hmn, hmpr⟩, fun hmem => hnd m hmem dvd_rfl⟩
-      · rintro (rfl | ⟨⟨hmn, hmpr⟩, hnotmem⟩)
-        · exact ⟨⟨le_rfl, hn1⟩, fun q hq => (hprime q hq).not_dvd_one⟩
-        · refine ⟨⟨hmpr.one_le, hmn⟩, fun q hq hdvd => ?_⟩
-          have heq : q = m := (Nat.prime_dvd_prime_iff_eq (hprime q hq) hmpr).mp hdvd
-          exact hnotmem (heq ▸ hq)
-    have hsub : ps.toFinset ⊆ Nat.primesLE n := by
-      intro p hp
-      rw [List.mem_toFinset] at hp
-      exact Nat.mem_primesLE.mpr ⟨hle p hp, hprime p hp⟩
-    have h1not : (1 : ℕ) ∉ Nat.primesLE n \ ps.toFinset := by
-      intro h1
-      exact Nat.not_prime_one (Nat.mem_primesLE.mp (mem_sdiff.mp h1).1).2
-    have hScard : S.card = 1 + ((Nat.primesLE n).card - ps.toFinset.card) := by
-      rw [hSeq, card_insert_of_notMem h1not, card_sdiff_of_subset hsub]
-      omega
-    have hlen : ps.toFinset.card = ps.length := List.toFinset_card_of_nodup hnodup
-    have hpi : (Nat.primesLE n).card = Nat.primeCounting n := Nat.primesLE_card_eq_primeCounting n
-    have hle_card : ps.toFinset.card ≤ (Nat.primesLE n).card := card_le_card hsub
-    rw [hlen, hpi] at hScard hle_card
-    omega
-  have maxPrime : ∀ r ∈ smallPrimes, r ≤ 409 := by decide +kernel
-  have covers : ∀ q : Fin 418, q.val.Prime → q.val ∈ smallPrimes := by decide +kernel
-  have hfill : ∀ r ∈ smallPrimes, ∀ q ≤ r, Nat.Prime q → q ∈ smallPrimes := by
-    intro r hr q hq hpr
-    have : r ≤ 409 := maxPrime r hr
-    exact covers ⟨q, by omega⟩ hpr
-  have hsq : ∀ q : ℕ, q.Prime → q*q ≤ x → q ∈ smallPrimes := by
-    intro q hp hb
-    apply covers ⟨q, ?_⟩ hp
-    by_contra! h
-    have hh := Nat.mul_le_mul h h
-    omega
-  exact primeCounting_eq_phi smallPrimes x (by decide +kernel) (by decide +kernel)
-    (fun p hp => (maxPrime p hp).trans lo) (by decide +kernel) hfill hsq (by omega)
+set_option maxRecDepth 100000 in
+private theorem rows (j : ℕ) (hj : j < 44) :
+    let a := tab j; let z := tab (j+1)
+    a.1 ≤ z.1 ∧ z.1 < 418^2 ∧ scan (z.1-a.1) a.1 a.2 = z.2 := by
+  interval_cases j <;> decide +kernel
 
-set_option maxRecDepth 10000 in
-set_option maxHeartbeats 0 in
-private theorem pi10 : Nat.primeCounting 80410 = 7872 := by
-  have h := piLegendre 80410 (by decide) (by decide)
-  have e : sift smallPrimes 80410 = 7793 := by decide +kernel
-  omega
+private theorem counts : Nat.primeCounting 80410 = 7872 ∧
+    Nat.primeCounting 174570 = 15880 := by
+  have h := checkpoints 44 tab (by decide) rows
+  exact ⟨h 20 (by decide), h 44 (by decide)⟩
 
-set_option maxRecDepth 10000 in
-set_option maxHeartbeats 0 in
-private theorem pi11 : Nat.primeCounting 174570 = 15880 := by
-  have h := piLegendre 174570 (by decide) (by decide)
-  have e : sift smallPrimes 174570 = 15801 := by decide +kernel
-  omega
+end CompactPrimeCounting
 
 set_option maxRecDepth 10000 in
 set_option maxHeartbeats 0 in
 theorem OMA.solution : OMA.R_oeis_a247602_R1.H1 := by
+  obtain ⟨pi10, pi11⟩ := CompactPrimeCounting.counts
   intro n hn hN
   interval_cases n
   · exact ⟨3, by decide, by decide +kernel⟩
